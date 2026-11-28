@@ -38,3 +38,33 @@ h1,h2,h3,.brand{font-family:'Space Grotesk','DM Sans',sans-serif;letter-spacing:
 .field-label{font-size:11px;letter-spacing:.015em}
 .search-bar input,.field-label input,.field-label textarea,.comment-field input{letter-spacing:-.01em}
 @media(max-width:700px){.page-heading h1,.form-heading h1{font-size:31px}.watch-title{font-size:20px}.auth-card h1{font-size:26px}}
+/* StreamTube - New Color Theme */
+
+body {
+  background-color: var(--bg);
+  color: var(--text);
+}
+
+.primary-button {
+  background-color: var(--accent);
+  color: #282D31;
+}
+
+.primary-button:hover {
+  background-color: var(--accent-hover);
+}
+
+.brand-mark,
+.auth-mark {
+  background-color: var(--accent);
+  color: #282D31;
+}
+
+.eyebrow,
+.side-link.active .side-icon {
+  color: var(--accent);
+}
+
+.file-drop:hover {
+  border-color: var(--accent);
+}
