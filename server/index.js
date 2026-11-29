@@ -5,9 +5,116 @@ const SECRET=process.env.JWT_SECRET||'dev-secret', MEDIA=path.join(__dirname,'me
 fs.mkdirSync(MEDIA+'/raw',{recursive:true});
 
 // ---------- Models ----------
-const User=model('User',new Schema({name:String,email:{type:String,unique:true},passwordHash:String,watchLater:[{type:ObjId,ref:'Video'}]}));
-const Video=model('Video',new Schema({owner:{type:ObjId,ref:'User'},title:String,description:String,status:{type:String,default:'processing'},progress:{type:Number,default:0},hlsMasterUrl:String,thumbnailUrl:String,durationSec:Number,viewCount:{type:Number,default:0},likes:[ObjId],publishedAt:{type:Date,default:Date.now,index:true}}));
-const Comment=model('Comment',new Schema({videoId:{type:ObjId,index:true},user:{type:ObjId,ref:'User'},body:String},{timestamps:true}));
+// ---------- Models ----------
+
+// USER MODEL
+const User = model('User', new Schema({
+  name: {
+    type: String,
+    required: [true, 'Name is required'],
+    trim: true,
+    minlength: [2, 'Name must contain at least 2 characters'],
+    maxlength: [50, 'Name cannot exceed 50 characters']
+  },
+
+  email: {
+    type: String,
+    required: [true, 'Email is required'],
+    unique: true,
+    lowercase: true,
+    trim: true,
+    maxlength: [254, 'Email is too long'],
+    match: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Please enter a valid email']
+  },
+
+  passwordHash: {
+    type: String,
+    required: [true, 'Password hash is required']
+  },
+
+  watchLater: [{
+    type: ObjId,
+    ref: 'Video'
+  }]
+}));
+
+
+// VIDEO MODEL
+const Video = model('Video', new Schema({
+  owner: {
+    type: ObjId,
+    ref: 'User',
+    required: [true, 'Video owner is required']
+  },
+
+  title: {
+    type: String,
+    required: [true, 'Video title is required'],
+    trim: true,
+    minlength: [1, 'Video title cannot be empty'],
+    maxlength: [120, 'Video title cannot exceed 120 characters']
+  },
+
+  description: {
+    type: String,
+    trim: true,
+    maxlength: [2000, 'Description cannot exceed 2000 characters'],
+    default: ''
+  },
+
+  status: {
+    type: String,
+    default: 'processing'
+  },
+
+  progress: {
+    type: Number,
+    default: 0
+  },
+
+  hlsMasterUrl: String,
+  thumbnailUrl: String,
+  durationSec: Number,
+
+  viewCount: {
+    type: Number,
+    default: 0
+  },
+
+  likes: [ObjId],
+
+  publishedAt: {
+    type: Date,
+    default: Date.now,
+    index: true
+  }
+}));
+
+
+// COMMENT MODEL
+const Comment = model('Comment', new Schema({
+  videoId: {
+    type: ObjId,
+    ref: 'Video',
+    required: [true, 'Video ID is required'],
+    index: true
+  },
+
+  user: {
+    type: ObjId,
+    ref: 'User',
+    required: [true, 'User ID is required']
+  },
+
+  body: {
+    type: String,
+    required: [true, 'Comment cannot be empty'],
+    trim: true,
+    minlength: [1, 'Comment cannot be empty'],
+    maxlength: [1000, 'Comment cannot exceed 1000 characters']
+  }
+
+}, { timestamps: true }));
 
 // ---------- Transcoding queue (in-process, concurrency 1; replace with BullMQ later) ----------
 const RENDS=[{n:'360p',h:360,w:640,b:800},{n:'720p',h:720,w:1280,b:2500}];
