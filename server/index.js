@@ -36,6 +36,8 @@ const User = model('User', new Schema({
     type: ObjId,
     ref: 'Video'
   }]
+  }, {
+    timestamps: true
 }));
 
 
@@ -88,6 +90,8 @@ const Video = model('Video', new Schema({
     default: Date.now,
     index: true
   }
+  }, {
+    timestamps: true
 }));
 
 
