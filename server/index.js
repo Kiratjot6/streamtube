@@ -79,6 +79,7 @@ const Video = model('Video', new Schema({
 
   hlsMasterUrl: String,
   thumbnailUrl: String,
+  captionsUrl: String,
   durationSec: Number,
 
   viewCount: {
@@ -127,9 +128,26 @@ const Comment = model('Comment', new Schema({
     trim: true,
     minlength: [1, 'Comment cannot be empty'],
     maxlength: [1000, 'Comment cannot exceed 1000 characters']
-  }
+  },
+
+  parentComment: { type: ObjId, ref: 'Comment', default: null },
+  likes: [ObjId]
 
 }, { timestamps: true }));
+
+const WatchProgress = model('WatchProgress', new Schema({
+  user: { type: ObjId, ref: 'User', required: true, index: true },
+  video: { type: ObjId, ref: 'Video', required: true, index: true },
+  positionSec: { type: Number, required: true, min: 0 }
+}, { timestamps: true }));
+WatchProgress.schema.index({ user: 1, video: 1 }, { unique: true });
+
+const Playlist = model('Playlist', new Schema({
+  owner: { type: ObjId, ref: 'User', required: true, index: true },
+  name: { type: String, required: true, trim: true, minlength: 1, maxlength: 80 },
+  videos: [{ type: ObjId, ref: 'Video' }]
+}, { timestamps: true }));
+Playlist.schema.index({ owner: 1, name: 1 }, { unique: true });
 
 // ---------- Transcoding queue (in-process, concurrency 1; replace with BullMQ later) ----------
 const RENDS=[{n:'360p',h:360,w:640,b:800},{n:'720p',h:720,w:1280,b:2500}];
@@ -168,7 +186,7 @@ const wrap=fn=>(req,res)=>fn(req,res).catch(e=>res.status(400).json({error:e.mes
 const owns= (v, uid) => !!uid && String(v.owner?._id || v.owner) === String(uid);
 const subscribed=async(uid,creator)=>!!uid && !!await Subscription.exists({subscriber:uid,creator,status:'active'});
 const canWatch=async(v,uid)=>!v.isPremium || owns(v,uid) || await subscribed(uid,v.owner?._id || v.owner);
-const dto=async(v,uid)=>{const allowed=await canWatch(v,uid);let playUrl=allowed?v.hlsMasterUrl:null;if(v.isPremium&&allowed&&playUrl){const token=jwt.sign({id:uid||String(v.owner?._id||v.owner),videoId:String(v.id)},SECRET,{expiresIn:'2h'});playUrl+=`?access=${token}`;}return {id:v._id,title:v.title,description:v.description,status:v.status,progress:v.progress,hlsMasterUrl:playUrl,thumbnailUrl:v.thumbnailUrl,durationSec:v.durationSec,viewCount:v.viewCount,likeCount:v.likes.length,liked:!!uid&&v.likes.some(l=>String(l)===uid),owner:v.owner?.name,ownerId:v.owner?._id || v.owner,isPremium:v.isPremium,canWatch:allowed,monthlyPriceCents:v.owner?.monthlyPriceCents||0,publishedAt:v.publishedAt}};
+const dto=async(v,uid)=>{const allowed=await canWatch(v,uid);let playUrl=allowed?v.hlsMasterUrl:null;let captionsUrl=allowed?v.captionsUrl:null;if(v.isPremium&&allowed){const token=jwt.sign({id:uid||String(v.owner?._id||v.owner),videoId:String(v.id)},SECRET,{expiresIn:'2h'});if(playUrl)playUrl+=`?access=${token}`;if(captionsUrl)captionsUrl+=`?access=${token}`;}return {id:v._id,title:v.title,description:v.description,status:v.status,progress:v.progress,hlsMasterUrl:playUrl,captionsUrl,thumbnailUrl:v.thumbnailUrl,durationSec:v.durationSec,viewCount:v.viewCount,likeCount:v.likes.length,liked:!!uid&&v.likes.some(l=>String(l)===uid),owner:v.owner?.name,ownerId:v.owner?._id || v.owner,isPremium:v.isPremium,canWatch:allowed,monthlyPriceCents:v.owner?.monthlyPriceCents||0,publishedAt:v.publishedAt}};
 const optUid=req=>{try{return jwt.verify((req.headers.authorization||'').replace('Bearer ',''),SECRET).id}catch{}};
 async function syncStripeSubscription(subscription){
   const {subscriberId,creatorId}=subscription.metadata||{};
@@ -187,7 +205,7 @@ app.use('/media/:videoId/*', wrap(async(req,res)=>{
   if(access){try{const token=jwt.verify(access,SECRET);if(String(token.videoId)===String(video.id))uid=token.id;}catch{}}
   if(!file.endsWith(`${path.sep}thumb.jpg`)&&!(await canWatch(video,uid)))return res.status(403).send('Subscribe to this creator to watch this video.');
   const accessToken=jwt.sign({id:uid||String(video.owner._id),videoId:String(video.id)},SECRET,{expiresIn:'2h'});
-  fs.readFile(file,(err,data)=>{if(err)return res.sendStatus(404);if(file.endsWith('.m3u8')){const text=data.toString().split(/\r?\n/).map(line=>line&& !line.startsWith('#')?`${line}?access=${accessToken}`:line).join('\n');res.type('application/vnd.apple.mpegurl').send(text);}else res.type(file.endsWith('.ts')?'video/mp2t':'application/octet-stream').send(data);});
+  fs.readFile(file,(err,data)=>{if(err)return res.sendStatus(404);if(file.endsWith('.m3u8')){const text=data.toString().split(/\r?\n/).map(line=>line&& !line.startsWith('#')?`${line}?access=${accessToken}`:line).join('\n');res.type('application/vnd.apple.mpegurl').send(text);}else res.type(file.endsWith('.ts')?'video/mp2t':file.endsWith('.vtt')?'text/vtt':'application/octet-stream').send(data);});
 }));
 app.use('/media',express.static(MEDIA,{index:false}));
 app.post('/api/stripe/webhook',express.raw({type:'application/json'}),async(req,res)=>{
