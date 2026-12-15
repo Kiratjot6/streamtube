@@ -410,4 +410,14 @@ app.delete('/api/playlists/:id',auth,wrap(async(req,res)=>{
   const playlist=await Playlist.findOneAndDelete({_id:req.params.id,owner:req.uid});if(!playlist)return res.status(404).json({error:'Playlist not found.'});res.json({deleted:true});
 }));
 
-mongoose.connect(process.env.MONGO_URI||'mongodb://127.0.0.1:27017/streamtube').then(()=>app.listen(5000,()=>console.log('API on :5000')));
+app.get('/api/health',(req,res)=>res.json({status:'ok'}));
+app.use('/api',(req,res)=>res.status(404).json({error:'Not found.'}));
+const CLIENT_DIST=path.resolve(__dirname,'../client/dist');
+app.use(express.static(CLIENT_DIST));
+app.get('*',(req,res,next)=>{
+  res.sendFile(path.join(CLIENT_DIST,'index.html'),error=>{if(error)next(error);});
+});
+
+mongoose.connect(process.env.MONGO_URI||'mongodb://127.0.0.1:27017/streamtube')
+  .then(()=>app.listen(Number(process.env.PORT)||5000,()=>console.log(`API on :${process.env.PORT||5000}`)))
+  .catch(error=>{console.error('MongoDB connection failed:',error);process.exit(1);});

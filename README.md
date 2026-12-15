@@ -11,6 +11,12 @@ After signing in, users can update their display name, bio, and profile image fr
 Creator channel pages are public and show the creator's name, profile image, bio, monthly membership price, and published videos. Open a channel from the creator name on a video card or watch page. Signed-in viewers can start a Stripe Checkout subscription from the channel page; subscribers see a subscribed status and can watch that creator's premium videos.
 Next evaluations: S3 presigned multipart upload, BullMQ+Redis queue, CloudFront, batched view counts.
 
+## Deploy to Render
+
+The repository includes a Render Blueprint and Dockerfile. In Render, create a new Blueprint from this repository and deploy the `main` branch. Before the service can start, set `MONGO_URI` to a MongoDB Atlas connection string; Render generates `JWT_SECRET` automatically. The image includes FFmpeg and builds the client and API into one service.
+
+The free service uses temporary local storage, so uploaded videos and avatars are not durable and may be removed when the service restarts or redeploys. Use persistent or object storage for durable uploads. Stripe checkout is currently restricted to test-mode keys.
+
 ## Premium videos and Stripe test checkout
 
 Set your Stripe **test mode** keys in `server/.env` before starting the API:
