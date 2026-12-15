@@ -1,8 +1,9 @@
 require('dotenv').config();
 const express=require('express'),cors=require('cors'),mongoose=require('mongoose'),jwt=require('jsonwebtoken'),bcrypt=require('bcryptjs'),multer=require('multer'),ffmpeg=require('fluent-ffmpeg'),fs=require('fs'),path=require('path'),crypto=require('crypto');
 const {Schema,model}=mongoose, ObjId=Schema.Types.ObjectId;
-const SECRET=process.env.JWT_SECRET||'dev-secret', MEDIA=path.join(__dirname,'media');
+const SECRET=process.env.JWT_SECRET||'dev-secret', MEDIA=path.join(__dirname,'media'), AVATARS=path.join(MEDIA,'avatars');
 fs.mkdirSync(MEDIA+'/raw',{recursive:true});
+fs.mkdirSync(AVATARS,{recursive:true});
 
 // ---------- Models ----------
 // ---------- Models ----------
@@ -26,6 +27,9 @@ const User = model('User', new Schema({
     maxlength: [254, 'Email is too long'],
     match: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Please enter a valid email']
   },
+
+  bio: { type: String, trim: true, maxlength: [500, 'Bio cannot exceed 500 characters'], default: '' },
+  avatarUrl: { type: String, default: '' },
 
   passwordHash: {
     type: String,
@@ -207,6 +211,7 @@ app.use('/media/:videoId/*', wrap(async(req,res)=>{
   const accessToken=jwt.sign({id:uid||String(video.owner._id),videoId:String(video.id)},SECRET,{expiresIn:'2h'});
   fs.readFile(file,(err,data)=>{if(err)return res.sendStatus(404);if(file.endsWith('.m3u8')){const text=data.toString().split(/\r?\n/).map(line=>line&& !line.startsWith('#')?`${line}?access=${accessToken}`:line).join('\n');res.type('application/vnd.apple.mpegurl').send(text);}else res.type(file.endsWith('.ts')?'video/mp2t':file.endsWith('.vtt')?'text/vtt':'application/octet-stream').send(data);});
 }));
+app.use('/avatars',express.static(AVATARS,{index:false,fallthrough:false}));
 app.use('/media',express.static(MEDIA,{index:false}));
 app.post('/api/stripe/webhook',express.raw({type:'application/json'}),async(req,res)=>{
   const secret=process.env.STRIPE_WEBHOOK_SECRET, signature=req.headers['stripe-signature'];
@@ -235,6 +240,39 @@ app.post('/api/auth/login',wrap(async(req,res)=>{const u=await User.findOne({ema
   res.json({token:jwt.sign({id:u.id},SECRET),name:u.name,userId:u.id})}));
 
 const upload=multer({dest:MEDIA+'/raw',limits:{fileSize:500*1024*1024,files:2}});
+const avatarExtensions={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp'};
+const avatarUpload=multer({dest:MEDIA+'/raw',limits:{fileSize:5*1024*1024,files:1},fileFilter:(req,file,done)=>{
+  const extension=path.extname(file.originalname).toLowerCase();
+  if(avatarExtensions[extension]!==file.mimetype)return done(new Error('Choose a JPG, PNG, or WebP image.'));
+  done(null,true);
+}});
+const parseAvatar=(req,res,next)=>avatarUpload.single('avatar')(req,res,error=>{
+  if(error)return res.status(400).json({error:error.message});
+  next();
+});
+app.get('/api/account/profile',auth,wrap(async(req,res)=>{
+  const user=await User.findById(req.uid).select('name email bio avatarUrl');
+  if(!user)return res.status(404).json({error:'Account not found.'});
+  res.json({name:user.name,email:user.email,bio:user.bio||'',avatarUrl:user.avatarUrl||''});
+}));
+app.patch('/api/account/profile',auth,parseAvatar,wrap(async(req,res)=>{
+  const user=await User.findById(req.uid);
+  if(!user)return res.status(404).json({error:'Account not found.'});
+  user.name=String(req.body.name||'').trim();
+  user.bio=String(req.body.bio||'').trim();
+  if(req.file){
+    const previousAvatarUrl=user.avatarUrl;
+    const extension=path.extname(req.file.originalname).toLowerCase();
+    const filename=crypto.randomBytes(16).toString('hex')+extension;
+    await fs.promises.rename(req.file.path,path.join(AVATARS,filename));
+    user.avatarUrl=`/avatars/${filename}`;
+    await user.save();
+    if(previousAvatarUrl&&previousAvatarUrl.startsWith('/avatars/')&&previousAvatarUrl!==user.avatarUrl){
+      fs.unlink(path.join(AVATARS,path.basename(previousAvatarUrl)),error=>{if(error&&error.code!=='ENOENT')console.error('Could not remove previous profile image:',error.message);});
+    }
+  }else await user.save();
+  res.json({name:user.name,email:user.email,bio:user.bio,avatarUrl:user.avatarUrl});
+}));
 app.post('/api/account/price',auth,wrap(async(req,res)=>{
   const price=Number(req.body.monthlyPriceCents);
   if(!Number.isInteger(price)||price<0||price>99999)throw new Error('Monthly price must be between $0.00 and $999.99.');
