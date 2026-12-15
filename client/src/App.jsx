@@ -19,6 +19,7 @@ const navItems = [
   { id: 'mine', icon: 'library', label: 'Your videos', auth: true },
   { id: 'later', icon: 'clock', label: 'Watch later', auth: true },
   { id: 'history', icon: 'clock', label: 'Watch history', auth: true },
+  { id: 'profile', icon: 'library', label: 'Profile', auth: true },
   { id: 'playlists', icon: 'library', label: 'Playlists', auth: true },
   { id: 'memberships', icon: 'library', label: 'Subscriptions', auth: true },
 ];
@@ -41,11 +42,13 @@ function Icon({ name, size = 20 }) {
 export default function App() {
   const [page, setPage] = useState({ p: 'home' });
   const [user, setUser] = useState(localStorage.getItem('n'));
+  const [avatar, setAvatar] = useState(() => localStorage.getItem('a') || '');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [search, setSearch] = useState('');
   const billingNotice = new URLSearchParams(window.location.search).get('billing');
   const go = (p, id) => { setPage({ p, id }); window.scrollTo(0, 0); };
   const logout = () => { localStorage.clear(); setUser(null); go('home'); };
+  const updateProfile = profile => { setUser(profile.name); setAvatar(profile.avatarUrl || ''); localStorage.setItem('n', profile.name); if(profile.avatarUrl)localStorage.setItem('a',profile.avatarUrl);else localStorage.removeItem('a'); };
   const home = ['home', 'mine', 'later'].includes(page.p);
   return <div className={`app-shell ${sidebarOpen ? '' : 'sidebar-collapsed'}`}>
     <header className="topbar">
@@ -54,7 +57,7 @@ export default function App() {
         <button className="brand" onClick={() => go('home')} aria-label="StreamTube home"><span className="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 5.8c0-.8.9-1.3 1.6-.9l9.1 5.2a1.1 1.1 0 0 1 0 1.9l-9.1 5.2c-.7.4-1.6-.1-1.6-.9V5.8Z" fill="currentColor"/></svg></span><span className="brand-word">stream<span className="brand-light">tube</span></span></button>
       </div>
       <form className="search-bar" onSubmit={e => e.preventDefault()}><input aria-label="Search videos" placeholder="Search videos" value={search} onChange={e => setSearch(e.target.value)} /><button aria-label="Search"><Icon name="search" size={20} /></button></form>
-      <div className="top-actions">{user ? <><button className="upload-button" onClick={() => go('upload')}><Icon name="plus" size={16} /> Create</button><button className="avatar" title={user}>{user.slice(0, 1).toUpperCase()}</button></> : <button className="login-button" onClick={() => go('auth')}>Sign in</button>}</div>
+      <div className="top-actions">{user ? <><button className="upload-button" onClick={() => go('upload')}><Icon name="plus" size={16} /> Create</button><button className="avatar" title={user} aria-label="Open profile" onClick={() => go('profile')}>{avatar?<img src={avatar} alt=""/>:user.slice(0, 1).toUpperCase()}</button></> : <button className="login-button" onClick={() => go('auth')}>Sign in</button>}</div>
     </header>
     <aside className="sidebar">
       <div className="side-section">{navItems.filter(item => !item.auth || user).map(item => <button key={item.id} className={`side-link ${page.p === item.id ? 'active' : ''}`} onClick={() => go(item.id)}><span className="side-icon"><Icon name={item.icon} /></span><span>{item.label}</span></button>)}</div>
@@ -70,9 +73,10 @@ export default function App() {
       {page.p === 'watch' && <Watch key={page.id} id={page.id} onNext={id => go('watch', id)} />}
       {page.p === 'upload' && <Upload done={() => go('mine')} />}
       {page.p === 'history' && <WatchHistory open={id => go('watch', id)} />}
+      {page.p === 'profile' && <Profile onUpdated={updateProfile} />}
       {page.p === 'playlists' && <Playlists open={id => go('watch', id)} />}
       {page.p === 'memberships' && <Memberships />}
-      {page.p === 'auth' && <Auth done={name => { setUser(name); go('home'); }} />}
+      {page.p === 'auth' && <Auth done={name => { setUser(name); go('profile'); }} />}
     </main>
   </div>;
 }
@@ -229,6 +233,38 @@ function Playlists({ open }) {
   const removeVideo=async(playlist,videoId)=>{try{await api(`/playlists/${playlist.id}/videos/${videoId}`,{method:'DELETE'});await refresh();}catch(err){setError(err.message);}};
   const removePlaylist=async playlist=>{try{await api(`/playlists/${playlist.id}`,{method:'DELETE'});await refresh();}catch(err){setError(err.message);}};
   return <section className="browse-page"><div className="page-heading"><div><span className="eyebrow">YOUR COLLECTIONS</span><h1>Playlists</h1><p>Create named lists and add videos from their watch pages.</p></div></div><form className="playlist-create" onSubmit={create}><input aria-label="Playlist name" maxLength="80" required placeholder="New playlist name" value={name} onChange={event=>setName(event.target.value)}/><button className="primary-button">Create playlist</button></form>{error&&<p className="inline-error">{error}</p>}{!items?<div className="loading-state"><span className="loader"/>Loading playlists...</div>:items.length?items.map(playlist=><section className="playlist-section" key={playlist.id}><div className="playlist-title"><h2>{playlist.name}</h2><button onClick={()=>removePlaylist(playlist)}>Delete playlist</button></div>{playlist.videos.length?<div className="playlist-videos">{playlist.videos.map(video=><article className="playlist-video" key={video.id}><button className="playlist-video-title" onClick={()=>open(video.id)}>{video.title}<span>{video.owner}</span></button><button onClick={()=>removeVideo(playlist,video.id)}>Remove</button></article>)}</div>:<p className="playlist-empty">No videos in this playlist yet.</p>}</section>):<div className="empty-state"><h2>No playlists yet</h2><p>Create a playlist, then add videos from their watch pages.</p></div>}</section>;
+}
+
+function Profile({ onUpdated }) {
+  const [profile,setProfile]=useState(null),[name,setName]=useState(''),[bio,setBio]=useState(''),[avatarFile,setAvatarFile]=useState(null),[preview,setPreview]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState(''),[saving,setSaving]=useState(false);
+  useEffect(()=>{
+    let active=true;
+    api('/account/profile').then(data=>{if(active){setProfile(data);setName(data.name);setBio(data.bio);onUpdated(data);}}).catch(err=>{if(active)setError(err.message);});
+    return ()=>{active=false;};
+  },[]);
+  useEffect(()=>{
+    if(!avatarFile){setPreview('');return;}
+    const url=URL.createObjectURL(avatarFile);setPreview(url);
+    return ()=>URL.revokeObjectURL(url);
+  },[avatarFile]);
+  const submit=async event=>{
+    event.preventDefault();setError('');setMessage('');setSaving(true);
+    try{
+      const form=new FormData();form.append('name',name);form.append('bio',bio);if(avatarFile)form.append('avatar',avatarFile);
+      const updated=await api('/account/profile',{method:'PATCH',body:form});
+      setProfile(updated);setName(updated.name);setBio(updated.bio);setAvatarFile(null);onUpdated(updated);setMessage('Profile saved.');
+    }catch(err){setError(err.message);}finally{setSaving(false);}
+  };
+  if(error&&!profile)return <div className="profile-page"><div className="empty-state"><h2>Couldn't load your profile</h2><p>{error}</p></div></div>;
+  if(!profile)return <div className="loading-state"><span className="loader"/>Loading profile...</div>;
+  const image=preview||profile.avatarUrl;
+  return <section className="profile-page"><div className="page-heading"><div><span className="eyebrow">YOUR ACCOUNT</span><h1>Edit profile</h1><p>Update how you appear to other StreamTube viewers.</p></div></div><form className="profile-card" onSubmit={submit}>
+    <div className="profile-avatar-row"><div className="profile-avatar-preview">{image?<img src={image} alt="Profile"/>:name.slice(0,1).toUpperCase()}</div><label className="profile-image-button">Choose profile image<input type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" onChange={event=>setAvatarFile(event.target.files?.[0]||null)}/></label><span className="form-message">JPG, PNG, or WebP; maximum 5 MB.</span></div>
+    <label className="field-label">Display name<input required minLength="2" maxLength="50" value={name} onChange={event=>setName(event.target.value)}/></label>
+    <label className="field-label">Email<input type="email" value={profile.email} readOnly/><span className="form-message">Email changes are unavailable until verification is configured.</span></label>
+    <label className="field-label">Bio<textarea rows="5" maxLength="500" placeholder="Tell viewers a little about yourself" value={bio} onChange={event=>setBio(event.target.value)}/><span className="form-message">{bio.length}/500 characters</span></label>
+    {error&&<p className="inline-error">{error}</p>}{message&&<p className="profile-success">{message}</p>}<button className="primary-button" disabled={saving}>{saving?'Saving...':'Save profile'}</button>
+  </form></section>;
 }
 
 function Upload({ done }) {
