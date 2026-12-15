@@ -343,4 +343,25 @@ app.post('/api/watchlater/:id',auth,wrap(async(req,res)=>{const u=await User.fin
   const has=u.watchLater.some(x=>String(x)===req.params.id);
   await User.updateOne({_id:u.id},has?{$pull:{watchLater:req.params.id}}:{$addToSet:{watchLater:req.params.id}});res.json({saved:!has})}));
 
+app.get('/api/playlists',auth,wrap(async(req,res)=>{
+  const playlists=await Playlist.find({owner:req.uid}).sort('name').populate({path:'videos',populate:{path:'owner',select:'name monthlyPriceCents'}});
+  res.json(await Promise.all(playlists.map(async playlist=>({id:playlist.id,name:playlist.name,videos:await Promise.all(playlist.videos.filter(video=>video.status==='ready').map(video=>dto(video,req.uid)))}))));
+}));
+app.post('/api/playlists',auth,wrap(async(req,res)=>{
+  const name=String(req.body.name||'').trim();if(!name)throw new Error('Playlist name cannot be empty.');
+  const playlist=await Playlist.create({owner:req.uid,name});res.json({id:playlist.id,name:playlist.name,videos:[]});
+}));
+app.post('/api/playlists/:id/videos',auth,wrap(async(req,res)=>{
+  const playlist=await Playlist.findOne({_id:req.params.id,owner:req.uid});if(!playlist)return res.status(404).json({error:'Playlist not found.'});
+  const video=await Video.findOne({_id:req.body.videoId,status:'ready'});if(!video)return res.status(404).json({error:'Video not found.'});
+  await Playlist.updateOne({_id:playlist.id},{$addToSet:{videos:video.id}});res.json({added:true});
+}));
+app.delete('/api/playlists/:id/videos/:videoId',auth,wrap(async(req,res)=>{
+  const playlist=await Playlist.findOneAndUpdate({_id:req.params.id,owner:req.uid},{$pull:{videos:req.params.videoId}},{new:true});
+  if(!playlist)return res.status(404).json({error:'Playlist not found.'});res.json({removed:true});
+}));
+app.delete('/api/playlists/:id',auth,wrap(async(req,res)=>{
+  const playlist=await Playlist.findOneAndDelete({_id:req.params.id,owner:req.uid});if(!playlist)return res.status(404).json({error:'Playlist not found.'});res.json({deleted:true});
+}));
+
 mongoose.connect(process.env.MONGO_URI||'mongodb://127.0.0.1:27017/streamtube').then(()=>app.listen(5000,()=>console.log('API on :5000')));
