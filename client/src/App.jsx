@@ -69,12 +69,12 @@ export default function App() {
     <main className="main-content">
       {billingNotice === 'success' && <p className="billing-notice">Checkout completed. Stripe is confirming your test subscription now.</p>}
       {billingNotice === 'cancelled' && <p className="billing-notice">Checkout was cancelled. You have not been charged.</p>}
-      {home && <Grid key={page.p} path={page.p === 'mine' ? '/videos?mine=1' : page.p === 'later' ? '/watchlater' : '/videos'} open={id => go('watch', id)} create={() => go('upload')} showStatus={page.p === 'mine'} title={page.p === 'mine' ? 'Your videos' : page.p === 'later' ? 'Watch later' : 'Discover'} search={page.p === 'home' ? search : ''} />}
-      {page.p === 'watch' && <Watch key={page.id} id={page.id} onNext={id => go('watch', id)} />}
+      {home && <Grid key={page.p} path={page.p === 'mine' ? '/videos?mine=1' : page.p === 'later' ? '/watchlater' : '/videos'} open={id => go('watch', id)} openChannel={id=>go('channel',id)} create={() => go('upload')} showStatus={page.p === 'mine'} title={page.p === 'mine' ? 'Your videos' : page.p === 'later' ? 'Watch later' : 'Discover'} search={page.p === 'home' ? search : ''} />}
+      {page.p === 'watch' && <Watch key={page.id} id={page.id} onNext={id => go('watch', id)} onChannel={id=>go('channel',id)} />}
       {page.p === 'channel' && <ChannelPage key={page.id} id={page.id} openVideo={id => go('watch',id)} onEditProfile={() => go('profile')} />}
       {page.p === 'upload' && <Upload done={() => go('mine')} />}
       {page.p === 'history' && <WatchHistory open={id => go('watch', id)} />}
-      {page.p === 'profile' && <Profile onUpdated={updateProfile} />}
+      {page.p === 'profile' && <Profile onUpdated={updateProfile} onVisitChannel={()=>go('channel',localStorage.getItem('uid'))} />}
       {page.p === 'playlists' && <Playlists open={id => go('watch', id)} />}
       {page.p === 'memberships' && <Memberships />}
       {page.p === 'auth' && <Auth done={name => { setUser(name); go('profile'); }} />}
@@ -82,7 +82,7 @@ export default function App() {
   </div>;
 }
 
-function Grid({ path, open, create, showStatus, title, search }) {
+function Grid({ path, open, openChannel, create, showStatus, title, search }) {
   const [videos, setVideos] = useState(null);
   const [error, setError] = useState('');
   const [continueItems, setContinueItems] = useState([]);
@@ -103,7 +103,7 @@ function Grid({ path, open, create, showStatus, title, search }) {
     {continueError && <p className="inline-error">{continueError}</p>}
     {!videos ? <div className="loading-state"><span className="loader" /> Loading videos...</div> : error ? <div className="empty-state"><span className="empty-icon">!</span><h2>We couldn't load these videos</h2><p>{error}</p></div> : !filtered.length ? <div className="empty-state"><span className="empty-icon"><Icon name="library" size={24} /></span><h2>{search ? 'No matches found' : 'Nothing to watch yet'}</h2><p>{search ? 'Try another title or creator.' : title === 'Discover' ? 'Be the first to share a video and bring this feed to life.' : 'Videos you save or upload will appear here.'}</p>{title === 'Discover' && !search && <button className="primary-button empty-action" onClick={create}>Upload the first video</button>}</div> : <div className="video-grid">{filtered.map(video => <article className={`video-card ${video.status === 'ready' ? '' : 'unavailable'}`} key={video.id} onClick={() => video.status === 'ready' && open(video.id)}>
       <div className="thumbnail">{video.thumbnailUrl ? <img src={video.thumbnailUrl} alt="" /> : <div className="thumbnail-placeholder"><Icon name="upload" size={24} /></div>}{video.isPremium && <span className="duration premium-badge">PREMIUM</span>}{video.durationSec > 0 && <span className="duration">{fmt(video.durationSec)}</span>}</div>
-      <div className="video-info"><div className="channel-avatar">{(video.owner || 'S').slice(0, 1).toUpperCase()}</div><div className="video-copy"><h2>{video.title}</h2><p className="video-owner">{video.owner}</p><p className="video-meta">{video.viewCount} views{video.durationSec ? ` · ${fmt(video.durationSec)}` : ''}</p>{showStatus && <p className="status-label">{video.status === 'processing' ? `Processing · ${video.progress || 0}%` : `Status · ${video.status}`}</p>}</div><button className="card-more" aria-label="More options" onClick={e => e.stopPropagation()}><Icon name="more" size={18} /></button></div>
+      <div className="video-info"><button className="channel-avatar channel-avatar-button" aria-label={`Visit ${video.owner}'s channel`} onClick={event=>{event.stopPropagation();openChannel(video.ownerId);}}>{(video.owner || 'S').slice(0, 1).toUpperCase()}</button><div className="video-copy"><h2>{video.title}</h2><button className="video-owner channel-text-link" onClick={event=>{event.stopPropagation();openChannel(video.ownerId);}}>{video.owner}</button><p className="video-meta">{video.viewCount} views{video.durationSec ? ` · ${fmt(video.durationSec)}` : ''}</p>{showStatus && <p className="status-label">{video.status === 'processing' ? `Processing · ${video.progress || 0}%` : `Status · ${video.status}`}</p>}</div><button className="card-more" aria-label="More options" onClick={e => e.stopPropagation()}><Icon name="more" size={18} /></button></div>
     </article>)}</div>}
   </section>;
 }
@@ -152,7 +152,7 @@ function Player({ src, captionsUrl, startAt, onProgress, onNext, hasNext }) {
   </video><div className="quality-row"><label>Speed <select defaultValue="1" onChange={event => { if (ref.current) ref.current.playbackRate = Number(event.target.value); }}><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1">Normal</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>{levels.length > 0 && <label>Quality <select onChange={e => { hls.current.currentLevel = +e.target.value; }}><option value={-1}>Auto</option>{levels.map((height, index) => <option key={index} value={index}>{height}p</option>)}</select></label>}{hasNext && <span>Next video plays automatically</span>}</div></>;
 }
 
-function Watch({ id, onNext }) {
+function Watch({ id, onNext, onChannel }) {
   const [video, setVideo] = useState(null), [comments, setComments] = useState([]), [text, setText] = useState(''), [saved, setSaved] = useState(false), [error, setError] = useState('');
   const [resumePosition, setResumePosition] = useState(0), [progressLoaded, setProgressLoaded] = useState(!tok()), [nextId, setNextId] = useState(null);
   const [replyId, setReplyId] = useState(null), [replyText, setReplyText] = useState(''), [editId, setEditId] = useState(null), [editText, setEditText] = useState('');
@@ -224,7 +224,7 @@ function Watch({ id, onNext }) {
       {commentsFor(comment._id).map(renderComment)}
     </div>
   </article>;
-  return <div className="watch-page">{video.canWatch ? progressLoaded ? <Player src={video.hlsMasterUrl} captionsUrl={video.captionsUrl} startAt={resumePosition} onProgress={savePlayback} onNext={()=>onNext(nextId)} hasNext={!!nextId}/> : <div className="loading-state"><span className="loader"/>Restoring playback...</div> : <div className="premium-gate"><span className="premium-crown">✦</span><h2>Members only</h2><p>Subscribe to {video.owner} to watch this video and their other premium videos.</p><button className="primary-button" onClick={subscribe}>Subscribe · ${(video.monthlyPriceCents/100).toFixed(2)}/month</button></div>}<h1 className="watch-title">{video.title}</h1><div className="watch-toolbar"><div className="channel-detail"><div className="channel-avatar large">{(video.owner || 'S').slice(0, 1).toUpperCase()}</div><div><strong>{video.owner}</strong><span>{video.viewCount} views</span></div></div><div className="watch-actions"><button className={video.liked ? 'selected' : ''} onClick={like}><span aria-hidden="true">♥</span> <span>{video.likeCount}</span></button><button className={saved ? 'selected' : ''} onClick={save}>{saved ? '✓ Saved' : 'Save for later'}</button><PlaylistPicker videoId={id}/></div></div>
+  return <div className="watch-page">{video.canWatch ? progressLoaded ? <Player src={video.hlsMasterUrl} captionsUrl={video.captionsUrl} startAt={resumePosition} onProgress={savePlayback} onNext={()=>onNext(nextId)} hasNext={!!nextId}/> : <div className="loading-state"><span className="loader"/>Restoring playback...</div> : <div className="premium-gate"><span className="premium-crown">✦</span><h2>Members only</h2><p>Subscribe to {video.owner} to watch this video and their other premium videos.</p><button className="primary-button" onClick={subscribe}>Subscribe · ${(video.monthlyPriceCents/100).toFixed(2)}/month</button></div>}<h1 className="watch-title">{video.title}</h1><div className="watch-toolbar"><button className="channel-detail channel-detail-button" onClick={()=>onChannel(video.ownerId)}><div className="channel-avatar large">{(video.owner || 'S').slice(0, 1).toUpperCase()}</div><div><strong>{video.owner}</strong><span>{video.viewCount} views · View channel</span></div></button><div className="watch-actions"><button className={video.liked ? 'selected' : ''} onClick={like}><span aria-hidden="true">♥</span> <span>{video.likeCount}</span></button><button className={saved ? 'selected' : ''} onClick={save}>{saved ? '✓ Saved' : 'Save for later'}</button><PlaylistPicker videoId={id}/></div></div>
     <div className="description-box"><span>{video.viewCount} views</span><p>{video.description || 'No description provided.'}</p></div>{error && <p className="inline-error">{error}</p>}
     <section className="comments-section"><h2>{comments.length} comments</h2><div className="comment-compose"><div className="channel-avatar">{(localStorage.getItem('n') || 'Y').slice(0, 1).toUpperCase()}</div><div className="comment-field"><input value={text} onChange={e => setText(e.target.value)} placeholder="Add a comment..." onKeyDown={e => e.key === 'Enter' && send()} /><button onClick={()=>send()}>Comment</button></div></div>{commentsFor(null).map(renderComment)}</section>
   </div>;
@@ -253,7 +253,7 @@ function Playlists({ open }) {
   return <section className="browse-page"><div className="page-heading"><div><span className="eyebrow">YOUR COLLECTIONS</span><h1>Playlists</h1><p>Create named lists and add videos from their watch pages.</p></div></div><form className="playlist-create" onSubmit={create}><input aria-label="Playlist name" maxLength="80" required placeholder="New playlist name" value={name} onChange={event=>setName(event.target.value)}/><button className="primary-button">Create playlist</button></form>{error&&<p className="inline-error">{error}</p>}{!items?<div className="loading-state"><span className="loader"/>Loading playlists...</div>:items.length?items.map(playlist=><section className="playlist-section" key={playlist.id}><div className="playlist-title"><h2>{playlist.name}</h2><button onClick={()=>removePlaylist(playlist)}>Delete playlist</button></div>{playlist.videos.length?<div className="playlist-videos">{playlist.videos.map(video=><article className="playlist-video" key={video.id}><button className="playlist-video-title" onClick={()=>open(video.id)}>{video.title}<span>{video.owner}</span></button><button onClick={()=>removeVideo(playlist,video.id)}>Remove</button></article>)}</div>:<p className="playlist-empty">No videos in this playlist yet.</p>}</section>):<div className="empty-state"><h2>No playlists yet</h2><p>Create a playlist, then add videos from their watch pages.</p></div>}</section>;
 }
 
-function Profile({ onUpdated }) {
+function Profile({ onUpdated, onVisitChannel }) {
   const [profile,setProfile]=useState(null),[name,setName]=useState(''),[bio,setBio]=useState(''),[avatarFile,setAvatarFile]=useState(null),[preview,setPreview]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState(''),[saving,setSaving]=useState(false);
   useEffect(()=>{
     let active=true;
@@ -276,7 +276,7 @@ function Profile({ onUpdated }) {
   if(error&&!profile)return <div className="profile-page"><div className="empty-state"><h2>Couldn't load your profile</h2><p>{error}</p></div></div>;
   if(!profile)return <div className="loading-state"><span className="loader"/>Loading profile...</div>;
   const image=preview||profile.avatarUrl;
-  return <section className="profile-page"><div className="page-heading"><div><span className="eyebrow">YOUR ACCOUNT</span><h1>Edit profile</h1><p>Update how you appear to other StreamTube viewers.</p></div></div><form className="profile-card" onSubmit={submit}>
+  return <section className="profile-page"><div className="page-heading"><div><span className="eyebrow">YOUR ACCOUNT</span><h1>Edit profile</h1><p>Update how you appear to other StreamTube viewers.</p></div><button type="button" className="channel-edit-button" onClick={onVisitChannel}>View my channel</button></div><form className="profile-card" onSubmit={submit}>
     <div className="profile-avatar-row"><div className="profile-avatar-preview">{image?<img src={image} alt="Profile"/>:name.slice(0,1).toUpperCase()}</div><label className="profile-image-button">Choose profile image<input type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" onChange={event=>setAvatarFile(event.target.files?.[0]||null)}/></label><span className="form-message">JPG, PNG, or WebP; maximum 5 MB.</span></div>
     <label className="field-label">Display name<input required minLength="2" maxLength="50" value={name} onChange={event=>setName(event.target.value)}/></label>
     <label className="field-label">Email<input type="email" value={profile.email} readOnly/><span className="form-message">Email changes are unavailable until verification is configured.</span></label>
