@@ -229,12 +229,12 @@ app.use(express.json());
 
 app.post('/api/auth/register',wrap(async(req,res)=>{const {name,email,password}=req.body;
   const u=await User.create({name,email,passwordHash:await bcrypt.hash(password,10)});
-  res.json({token:jwt.sign({id:u.id},SECRET),name:u.name})}));
+  res.json({token:jwt.sign({id:u.id},SECRET),name:u.name,userId:u.id})}));
 app.post('/api/auth/login',wrap(async(req,res)=>{const u=await User.findOne({email:req.body.email});
   if(!u||!await bcrypt.compare(req.body.password,u.passwordHash))throw new Error('Invalid credentials');
-  res.json({token:jwt.sign({id:u.id},SECRET),name:u.name})}));
+  res.json({token:jwt.sign({id:u.id},SECRET),name:u.name,userId:u.id})}));
 
-const upload=multer({dest:MEDIA+'/raw',limits:{fileSize:500*1024*1024}});
+const upload=multer({dest:MEDIA+'/raw',limits:{fileSize:500*1024*1024,files:2}});
 app.post('/api/account/price',auth,wrap(async(req,res)=>{
   const price=Number(req.body.monthlyPriceCents);
   if(!Number.isInteger(price)||price<0||price>99999)throw new Error('Monthly price must be between $0.00 and $999.99.');
@@ -254,16 +254,52 @@ app.get('/api/subscriptions',auth,wrap(async(req,res)=>{
   res.json(list.map(s=>({creatorId:s.creator.id,creator:s.creator.name,status:s.status,monthlyPriceCents:s.creator.monthlyPriceCents,currentPeriodEnd:s.currentPeriodEnd})));
 }));
 
-app.post('/api/videos',auth,upload.single('video'),wrap(async(req,res)=>{
-  if(!req.file)throw new Error('No video file');
-  if(req.body.isPremium==='true'&&!(await User.findById(req.uid)).monthlyPriceCents){fs.unlink(req.file.path,()=>{});throw new Error('Set a creator subscription price above $0.00 before uploading premium videos.');}
+app.post('/api/videos',auth,upload.fields([{name:'video',maxCount:1},{name:'captions',maxCount:1}]),wrap(async(req,res)=>{
+  const file=req.files?.video?.[0], captions=req.files?.captions?.[0];
+  const discardUploads=()=>[file,captions].filter(Boolean).forEach(uploaded=>fs.unlink(uploaded.path,()=>{}));
+  if(!file){discardUploads();throw new Error('No video file');}
+  if(captions&&!captions.originalname.toLowerCase().endsWith('.vtt')){discardUploads();throw new Error('Captions must be a WebVTT (.vtt) file.');}
+  if(captions){
+    const fd=fs.openSync(captions.path,'r'),header=Buffer.alloc(9);
+    let bytes;
+    try{bytes=fs.readSync(fd,header,0,header.length,0);}finally{fs.closeSync(fd);}
+    if(!header.toString('utf8',0,bytes).replace(/^\uFEFF/,'').startsWith('WEBVTT')){discardUploads();throw new Error('The captions file is not valid WebVTT.');}
+  }
+  if(req.body.isPremium==='true'&&!(await User.findById(req.uid)).monthlyPriceCents){discardUploads();throw new Error('Set a creator subscription price above $0.00 before uploading premium videos.');}
   const v=await Video.create({owner:req.uid,title:req.body.title||'Untitled',description:req.body.description,isPremium:req.body.isPremium==='true'});
-  enqueue({id:v.id,file:req.file.path});res.json({id:v.id});}));
+  const dir=path.join(MEDIA,v.id);fs.mkdirSync(dir,{recursive:true});
+  if(captions){const captionsPath=path.join(dir,'captions.vtt');fs.renameSync(captions.path,captionsPath);v.captionsUrl=`/media/${v.id}/captions.vtt`;await v.save();}
+  enqueue({id:v.id,file:file.path});res.json({id:v.id});}));
 app.get('/api/videos',wrap(async(req,res)=>{
   const q=req.query.mine?{owner:optUid(req)}:{status:'ready'};
   const vs=await Video.find(q).sort('-publishedAt').limit(50).populate('owner','name monthlyPriceCents');res.json(await Promise.all(vs.map(v=>dto(v,optUid(req)))))}));
 app.get('/api/videos/:id',wrap(async(req,res)=>{const v=await Video.findById(req.params.id).populate('owner','name monthlyPriceCents');if(!v)return res.sendStatus(404);res.json(await dto(v,optUid(req)))}));
 app.get('/api/videos/:id/status',wrap(async(req,res)=>{const v=await Video.findById(req.params.id);res.json({status:v.status,progress:v.progress})}));
+
+app.get('/api/videos/:id/progress',auth,wrap(async(req,res)=>{
+  const progress=await WatchProgress.findOne({user:req.uid,video:req.params.id});
+  res.json({positionSec:progress?.positionSec||0});
+}));
+app.put('/api/videos/:id/progress',auth,wrap(async(req,res)=>{
+  const video=await Video.findById(req.params.id);
+  if(!video||video.status!=='ready')return res.status(404).json({error:'Video not found.'});
+  if(!(await canWatch(video,req.uid))){return res.status(403).json({error:'Subscribe to this creator to watch this video.'});}
+  const positionSec=Number(req.body.positionSec);
+  if(!Number.isFinite(positionSec)||positionSec<0)throw new Error('Playback position must be a non-negative number.');
+  const position=Math.min(positionSec,video.durationSec||positionSec);
+  await WatchProgress.findOneAndUpdate({user:req.uid,video:video.id},{positionSec:position},{upsert:true,new:true,setDefaultsOnInsert:true});
+  res.json({positionSec:position});
+}));
+app.get('/api/history',auth,wrap(async(req,res)=>{
+  const entries=await WatchProgress.find({user:req.uid}).sort('-updatedAt').limit(100).populate({path:'video',populate:{path:'owner',select:'name monthlyPriceCents'}});
+  const history=await Promise.all(entries.filter(entry=>entry.video).map(async entry=>({video:await dto(entry.video,req.uid),positionSec:entry.positionSec,updatedAt:entry.updatedAt})));
+  res.json(history);
+}));
+app.get('/api/continue-watching',auth,wrap(async(req,res)=>{
+  const entries=await WatchProgress.find({user:req.uid,positionSec:{$gt:0}}).sort('-updatedAt').limit(100).populate({path:'video',populate:{path:'owner',select:'name monthlyPriceCents'}});
+  const progress=entries.filter(entry=>entry.video&&(!entry.video.durationSec||entry.positionSec<entry.video.durationSec-5));
+  res.json(await Promise.all(progress.map(async entry=>({video:await dto(entry.video,req.uid),positionSec:entry.positionSec,updatedAt:entry.updatedAt}))));
+}));
 
 const seen=new Set(); // naive view dedupe: one view per IP+video per 30 min
 app.post('/api/videos/:id/view',wrap(async(req,res)=>{const k=req.ip+req.params.id;
