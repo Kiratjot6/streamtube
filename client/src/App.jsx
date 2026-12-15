@@ -71,6 +71,7 @@ export default function App() {
       {billingNotice === 'cancelled' && <p className="billing-notice">Checkout was cancelled. You have not been charged.</p>}
       {home && <Grid key={page.p} path={page.p === 'mine' ? '/videos?mine=1' : page.p === 'later' ? '/watchlater' : '/videos'} open={id => go('watch', id)} create={() => go('upload')} showStatus={page.p === 'mine'} title={page.p === 'mine' ? 'Your videos' : page.p === 'later' ? 'Watch later' : 'Discover'} search={page.p === 'home' ? search : ''} />}
       {page.p === 'watch' && <Watch key={page.id} id={page.id} onNext={id => go('watch', id)} />}
+      {page.p === 'channel' && <ChannelPage key={page.id} id={page.id} openVideo={id => go('watch',id)} onEditProfile={() => go('profile')} />}
       {page.p === 'upload' && <Upload done={() => go('mine')} />}
       {page.p === 'history' && <WatchHistory open={id => go('watch', id)} />}
       {page.p === 'profile' && <Profile onUpdated={updateProfile} />}
@@ -104,6 +105,23 @@ function Grid({ path, open, create, showStatus, title, search }) {
       <div className="thumbnail">{video.thumbnailUrl ? <img src={video.thumbnailUrl} alt="" /> : <div className="thumbnail-placeholder"><Icon name="upload" size={24} /></div>}{video.isPremium && <span className="duration premium-badge">PREMIUM</span>}{video.durationSec > 0 && <span className="duration">{fmt(video.durationSec)}</span>}</div>
       <div className="video-info"><div className="channel-avatar">{(video.owner || 'S').slice(0, 1).toUpperCase()}</div><div className="video-copy"><h2>{video.title}</h2><p className="video-owner">{video.owner}</p><p className="video-meta">{video.viewCount} views{video.durationSec ? ` · ${fmt(video.durationSec)}` : ''}</p>{showStatus && <p className="status-label">{video.status === 'processing' ? `Processing · ${video.progress || 0}%` : `Status · ${video.status}`}</p>}</div><button className="card-more" aria-label="More options" onClick={e => e.stopPropagation()}><Icon name="more" size={18} /></button></div>
     </article>)}</div>}
+  </section>;
+}
+
+function ChannelPage({id,openVideo,onEditProfile}) {
+  const [data,setData]=useState(null),[error,setError]=useState('');
+  useEffect(()=>{let active=true;api(`/channels/${id}`).then(result=>{if(active)setData(result);}).catch(err=>{if(active)setError(err.message);});return()=>{active=false;};},[id]);
+  if(error)return <section className="browse-page"><div className="empty-state"><h2>Channel unavailable</h2><p>{error}</p></div></section>;
+  if(!data)return <div className="loading-state"><span className="loader"/>Loading channel...</div>;
+  const {channel,videos,isOwner}=data;
+  return <section className="browse-page channel-page">
+    <header className="channel-header">
+      <div className="channel-profile-avatar">{channel.avatarUrl?<img src={channel.avatarUrl} alt=""/>:channel.name.slice(0,1).toUpperCase()}</div>
+      <div className="channel-profile-copy"><span className="eyebrow">CREATOR CHANNEL</span><h1>{channel.name}</h1><p>{channel.bio||'Welcome to my StreamTube channel.'}</p><div className="channel-stats">{channel.videoCount} videos <span>·</span> Joined {new Date(channel.joinedAt).toLocaleDateString(undefined,{month:'long',year:'numeric'})}</div></div>
+      <aside className="channel-membership"><span className="eyebrow">CHANNEL MEMBERSHIP</span>{channel.monthlyPriceCents>0?<><strong>${(channel.monthlyPriceCents/100).toFixed(2)}<small> / month</small></strong><p>Unlock this creator’s premium videos.</p></>:<><strong>Free channel</strong><p>Enjoy the creator’s public uploads.</p></>}{isOwner&&<button className="channel-edit-button" onClick={onEditProfile}>Edit channel profile</button>}</aside>
+    </header>
+    <div className="channel-videos-heading"><div><span className="eyebrow">FROM THIS CREATOR</span><h2>Videos</h2></div></div>
+    {videos.length?<div className="video-grid">{videos.map(video=><article className="video-card" key={video.id} onClick={()=>openVideo(video.id)}><div className="thumbnail">{video.thumbnailUrl?<img src={video.thumbnailUrl} alt=""/>:<div className="thumbnail-placeholder"><Icon name="upload" size={24}/></div>}{video.isPremium&&<span className="duration premium-badge">PREMIUM</span>}{video.durationSec>0&&<span className="duration">{fmt(video.durationSec)}</span>}</div><div className="video-info"><div className="channel-avatar">{channel.name.slice(0,1).toUpperCase()}</div><div className="video-copy"><h2>{video.title}</h2><p className="video-meta">{video.viewCount} views</p>{video.isPremium&&!video.canWatch&&<p className="status-label">Subscribers only</p>}</div></div></article>)}</div>:<div className="empty-state"><h2>No videos yet</h2><p>Published videos from this creator will appear here.</p></div>}
   </section>;
 }
 
