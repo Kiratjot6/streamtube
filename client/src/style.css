@@ -208,8 +208,38 @@ body {
 .profile-image-button input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
 .profile-card .field-label input[readonly] { color:var(--muted); cursor:not-allowed; }
 .profile-success { margin:0; color:#a5d6a7; font-size:13px; }
+.channel-page { max-width:1500px; }
+.channel-header { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(235px,280px); align-items:center; gap:26px; margin:10px 0 34px; padding:28px; border:1px solid #343a40; border-radius:18px; background:radial-gradient(ellipse at 8% 0,#ffc93c15,transparent 38%),linear-gradient(120deg,#1b2025,#14171b); }
+.channel-profile-avatar { display:grid; place-items:center; width:112px; height:112px; overflow:hidden; border:2px solid #ffc93c6b; border-radius:50%; background:#3b4147; color:var(--accent); font-size:40px; font-weight:700; }
+.channel-profile-avatar img { width:100%; height:100%; object-fit:cover; }
+.channel-profile-copy { min-width:0; }
+.channel-profile-copy h1 { margin:7px 0 8px; font-size:clamp(28px,4vw,42px); line-height:1.05; }
+.channel-profile-copy>p { max-width:640px; margin:0; color:#c2c7cb; font-size:14px; line-height:1.65; white-space:pre-wrap; }
+.channel-stats { display:flex; gap:8px; margin-top:13px; color:#aeb4b9; font-size:12px; }
+.channel-membership { display:grid; align-content:center; gap:9px; padding:17px; border:1px solid #4b4328; border-radius:12px; background:#1c1d1a; }
+.channel-membership>strong { font-size:25px; letter-spacing:-.04em; }
+.channel-membership>strong small { color:#b9bcb8; font-size:12px; font-weight:500; letter-spacing:0; }
+.channel-membership>p { margin:0 0 3px; color:#b9bcb8; font-size:12px; line-height:1.5; }
+.channel-subscribed { padding:10px 12px; border-radius:8px; background:#28372d; color:#b9e3c4; font-size:12px; font-weight:700; }
+.channel-edit-button { padding:9px 12px; border:1px solid #444b50; border-radius:8px; background:#22272c; color:#e3e5e6; font-size:12px; font-weight:600; }
+.channel-edit-button:hover { border-color:#ffc93c88; color:var(--accent); }
+.channel-videos-heading { display:flex; align-items:flex-end; justify-content:space-between; margin-bottom:17px; }
+.channel-videos-heading h2 { margin:6px 0 0; font-size:23px; }
+.channel-avatar-button { padding:0; border:0; cursor:pointer; }
+.channel-avatar-button:hover { box-shadow:0 0 0 2px var(--accent); }
+.channel-text-link { display:block; padding:0; border:0; background:transparent; text-align:left; cursor:pointer; }
+.channel-text-link:hover { color:var(--accent); text-decoration:underline; }
+.channel-detail-button { padding:0; border:0; background:transparent; text-align:left; cursor:pointer; }
+.channel-detail-button:hover strong { color:var(--accent); }
 @media(max-width:700px) {
   .profile-page { padding:15px 0; }
   .profile-card { padding:19px; }
+  .channel-header { grid-template-columns:auto minmax(0,1fr); gap:17px; margin-top:4px; padding:20px; }
+  .channel-profile-avatar { width:74px; height:74px; font-size:28px; }
+  .channel-profile-copy h1 { font-size:29px; }
+  .channel-profile-copy>p { font-size:12px; }
+  .channel-membership { grid-column:1/-1; }
+  .channel-membership>strong { font-size:22px; }
+  .profile-page .page-heading { align-items:flex-start; gap:12px; flex-direction:column; }
 }
 
