@@ -312,6 +312,14 @@ app.get('/api/videos',wrap(async(req,res)=>{
   const q=req.query.mine?{owner:optUid(req)}:{status:'ready'};
   const vs=await Video.find(q).sort('-publishedAt').limit(50).populate('owner','name monthlyPriceCents');res.json(await Promise.all(vs.map(v=>dto(v,optUid(req)))))}));
 app.get('/api/videos/:id',wrap(async(req,res)=>{const v=await Video.findById(req.params.id).populate('owner','name monthlyPriceCents');if(!v)return res.sendStatus(404);res.json(await dto(v,optUid(req)))}));
+app.get('/api/channels/:id',wrap(async(req,res)=>{
+  if(!mongoose.Types.ObjectId.isValid(req.params.id))return res.status(404).json({error:'Channel not found.'});
+  const creator=await User.findById(req.params.id).select('name bio avatarUrl monthlyPriceCents createdAt');
+  if(!creator)return res.status(404).json({error:'Channel not found.'});
+  const uid=optUid(req);
+  const videos=await Video.find({owner:creator.id,status:'ready'}).sort('-publishedAt').limit(100).populate('owner','name monthlyPriceCents');
+  res.json({channel:{id:creator.id,name:creator.name,bio:creator.bio||'',avatarUrl:creator.avatarUrl||'',monthlyPriceCents:creator.monthlyPriceCents||0,joinedAt:creator.createdAt,videoCount:await Video.countDocuments({owner:creator.id,status:'ready'})},isOwner:!!uid&&String(uid)===String(creator.id),isSubscribed:await subscribed(uid,creator.id),videos:await Promise.all(videos.map(video=>dto(video,uid)))});
+}));
 app.get('/api/videos/:id/status',wrap(async(req,res)=>{const v=await Video.findById(req.params.id);res.json({status:v.status,progress:v.progress})}));
 
 app.get('/api/videos/:id/progress',auth,wrap(async(req,res)=>{
