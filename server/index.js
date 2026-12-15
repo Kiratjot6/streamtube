@@ -1,5 +1,5 @@
 require('dotenv').config();
-const express=require('express'),cors=require('cors'),mongoose=require('mongoose'),jwt=require('jsonwebtoken'),bcrypt=require('bcryptjs'),multer=require('multer'),ffmpeg=require('fluent-ffmpeg'),fs=require('fs'),path=require('path');
+const express=require('express'),cors=require('cors'),mongoose=require('mongoose'),jwt=require('jsonwebtoken'),bcrypt=require('bcryptjs'),multer=require('multer'),ffmpeg=require('fluent-ffmpeg'),fs=require('fs'),path=require('path'),crypto=require('crypto');
 const {Schema,model}=mongoose, ObjId=Schema.Types.ObjectId;
 const SECRET=process.env.JWT_SECRET||'dev-secret', MEDIA=path.join(__dirname,'media');
 fs.mkdirSync(MEDIA+'/raw',{recursive:true});
@@ -32,6 +32,7 @@ const User = model('User', new Schema({
     required: [true, 'Password hash is required']
   },
 
+  monthlyPriceCents: { type: Number, default: 0, min: 0, max: 99999 },
   watchLater: [{
     type: ObjId,
     ref: 'Video'
@@ -64,6 +65,8 @@ const Video = model('Video', new Schema({
     default: ''
   },
 
+  isPremium: { type: Boolean, default: false },
+
   status: {
     type: String,
     default: 'processing'
@@ -93,6 +96,14 @@ const Video = model('Video', new Schema({
   }, {
     timestamps: true
 }));
+
+const Subscription = model('Subscription', new Schema({
+  subscriber: { type: ObjId, ref: 'User', required: true, index: true },
+  creator: { type: ObjId, ref: 'User', required: true, index: true },
+  stripeSubscriptionId: { type: String, required: true, unique: true },
+  status: { type: String, default: 'incomplete' },
+  currentPeriodEnd: Date
+}, { timestamps: true }));
 
 
 // COMMENT MODEL
@@ -151,12 +162,52 @@ async function transcode({id,file}){
 }
 
 // ---------- App ----------
-const app=express();app.use(cors(),express.json());
-app.use('/media',express.static(MEDIA,{index:false}));
+const app=express();app.use(cors());
 const auth=(req,res,next)=>{try{req.uid=jwt.verify((req.headers.authorization||'').replace('Bearer ',''),SECRET).id;next()}catch{res.status(401).json({error:'Please log in'})}};
 const wrap=fn=>(req,res)=>fn(req,res).catch(e=>res.status(400).json({error:e.message}));
-const dto=(v,uid)=>({id:v._id,title:v.title,description:v.description,status:v.status,progress:v.progress,hlsMasterUrl:v.hlsMasterUrl,thumbnailUrl:v.thumbnailUrl,durationSec:v.durationSec,viewCount:v.viewCount,likeCount:v.likes.length,liked:!!uid&&v.likes.some(l=>String(l)===uid),owner:v.owner?.name,publishedAt:v.publishedAt});
+const owns= (v, uid) => !!uid && String(v.owner?._id || v.owner) === String(uid);
+const subscribed=async(uid,creator)=>!!uid && !!await Subscription.exists({subscriber:uid,creator,status:'active'});
+const canWatch=async(v,uid)=>!v.isPremium || owns(v,uid) || await subscribed(uid,v.owner?._id || v.owner);
+const dto=async(v,uid)=>{const allowed=await canWatch(v,uid);let playUrl=allowed?v.hlsMasterUrl:null;if(v.isPremium&&allowed&&playUrl){const token=jwt.sign({id:uid||String(v.owner?._id||v.owner),videoId:String(v.id)},SECRET,{expiresIn:'2h'});playUrl+=`?access=${token}`;}return {id:v._id,title:v.title,description:v.description,status:v.status,progress:v.progress,hlsMasterUrl:playUrl,thumbnailUrl:v.thumbnailUrl,durationSec:v.durationSec,viewCount:v.viewCount,likeCount:v.likes.length,liked:!!uid&&v.likes.some(l=>String(l)===uid),owner:v.owner?.name,ownerId:v.owner?._id || v.owner,isPremium:v.isPremium,canWatch:allowed,monthlyPriceCents:v.owner?.monthlyPriceCents||0,publishedAt:v.publishedAt}};
 const optUid=req=>{try{return jwt.verify((req.headers.authorization||'').replace('Bearer ',''),SECRET).id}catch{}};
+async function syncStripeSubscription(subscription){
+  const {subscriberId,creatorId}=subscription.metadata||{};
+  if(!subscriberId||!creatorId)return;
+  await Subscription.findOneAndUpdate({stripeSubscriptionId:subscription.id},{subscriber:subscriberId,creator:creatorId,stripeSubscriptionId:subscription.id,status:subscription.status,currentPeriodEnd:subscription.current_period_end?new Date(subscription.current_period_end*1000):null},{upsert:true,new:true,setDefaultsOnInsert:true});
+}
+
+// Private HLS files are checked on every request. A short lived token is carried
+// through the playlist and segment URLs so both hls.js and native players work.
+app.use('/media/:videoId/*', wrap(async(req,res)=>{
+  const video=await Video.findById(req.params.videoId).populate('owner','name monthlyPriceCents');
+  if(!video || video.status!=='ready')return res.sendStatus(404);
+  const file=path.resolve(MEDIA,video.id,req.params[0]||'');
+  if(!file.startsWith(path.resolve(MEDIA,video.id)+path.sep))return res.sendStatus(404);
+  let uid=optUid(req), access=req.query.access;
+  if(access){try{const token=jwt.verify(access,SECRET);if(String(token.videoId)===String(video.id))uid=token.id;}catch{}}
+  if(!file.endsWith(`${path.sep}thumb.jpg`)&&!(await canWatch(video,uid)))return res.status(403).send('Subscribe to this creator to watch this video.');
+  const accessToken=jwt.sign({id:uid||String(video.owner._id),videoId:String(video.id)},SECRET,{expiresIn:'2h'});
+  fs.readFile(file,(err,data)=>{if(err)return res.sendStatus(404);if(file.endsWith('.m3u8')){const text=data.toString().split(/\r?\n/).map(line=>line&& !line.startsWith('#')?`${line}?access=${accessToken}`:line).join('\n');res.type('application/vnd.apple.mpegurl').send(text);}else res.type(file.endsWith('.ts')?'video/mp2t':'application/octet-stream').send(data);});
+}));
+app.use('/media',express.static(MEDIA,{index:false}));
+app.post('/api/stripe/webhook',express.raw({type:'application/json'}),async(req,res)=>{
+  const secret=process.env.STRIPE_WEBHOOK_SECRET, signature=req.headers['stripe-signature'];
+  if(!secret||!signature)return res.status(400).send('Stripe webhook is not configured.');
+  const fields=Object.fromEntries(signature.split(',').map(part=>part.split('=')));
+  const expected=crypto.createHmac('sha256',secret).update(`${fields.t}.${req.body.toString()}`).digest('hex');
+  const actual=Buffer.from(fields.v1||'','hex'), wanted=Buffer.from(expected,'hex');
+  if(!actual.length||actual.length!==wanted.length||!crypto.timingSafeEqual(actual,wanted)||Math.abs(Date.now()/1000-Number(fields.t))>300)return res.sendStatus(400);
+  try{
+    const event=JSON.parse(req.body.toString()), object=event.data.object;
+    if(event.type==='checkout.session.completed'&&object.subscription){
+      const response=await fetch(`https://api.stripe.com/v1/subscriptions/${object.subscription}`,{headers:{Authorization:`Bearer ${process.env.STRIPE_SECRET_KEY}`}});
+      if(!response.ok)throw new Error('Could not retrieve Stripe subscription');
+      await syncStripeSubscription(await response.json());
+    } else if(event.type==='customer.subscription.updated'||event.type==='customer.subscription.deleted') await syncStripeSubscription(object);
+    res.json({received:true});
+  }catch(error){console.error('Stripe webhook error:',error.message);res.sendStatus(500);}
+});
+app.use(express.json());
 
 app.post('/api/auth/register',wrap(async(req,res)=>{const {name,email,password}=req.body;
   const u=await User.create({name,email,passwordHash:await bcrypt.hash(password,10)});
@@ -166,14 +217,34 @@ app.post('/api/auth/login',wrap(async(req,res)=>{const u=await User.findOne({ema
   res.json({token:jwt.sign({id:u.id},SECRET),name:u.name})}));
 
 const upload=multer({dest:MEDIA+'/raw',limits:{fileSize:500*1024*1024}});
+app.post('/api/account/price',auth,wrap(async(req,res)=>{
+  const price=Number(req.body.monthlyPriceCents);
+  if(!Number.isInteger(price)||price<0||price>99999)throw new Error('Monthly price must be between $0.00 and $999.99.');
+  const user=await User.findByIdAndUpdate(req.uid,{monthlyPriceCents:price},{new:true});res.json({monthlyPriceCents:user.monthlyPriceCents});
+}));
+app.post('/api/subscriptions/checkout',auth,wrap(async(req,res)=>{
+  if(!process.env.STRIPE_SECRET_KEY||!process.env.STRIPE_SECRET_KEY.startsWith('sk_test_'))throw new Error('Add a Stripe test-mode secret key (sk_test_...) to server/.env. Live keys are not accepted here.');
+  const creator=await User.findById(req.body.creatorId);
+  if(!creator||String(creator.id)===String(req.uid)||!creator.monthlyPriceCents)throw new Error('This creator is not accepting subscriptions.');
+  const current=await Subscription.findOne({subscriber:req.uid,creator:creator.id,status:'active'});if(current)throw new Error('You already subscribe to this creator.');
+  const form=new URLSearchParams({mode:'subscription','success_url':`${process.env.CLIENT_URL||'http://localhost:5173'}?billing=success`,'cancel_url':`${process.env.CLIENT_URL||'http://localhost:5173'}?billing=cancelled`,'client_reference_id':String(req.uid),'line_items[0][quantity]':'1','line_items[0][price_data][currency]':'usd','line_items[0][price_data][unit_amount]':String(creator.monthlyPriceCents),'line_items[0][price_data][recurring][interval]':'month','line_items[0][price_data][product_data][name]':`${creator.name} channel membership`,'metadata[subscriberId]':String(req.uid),'metadata[creatorId]':String(creator.id),'subscription_data[metadata][subscriberId]':String(req.uid),'subscription_data[metadata][creatorId]':String(creator.id)});
+  const response=await fetch('https://api.stripe.com/v1/checkout/sessions',{method:'POST',headers:{Authorization:`Bearer ${process.env.STRIPE_SECRET_KEY}`,'Content-Type':'application/x-www-form-urlencoded'},body:form});
+  const checkout=await response.json();if(!response.ok)throw new Error(checkout.error?.message||'Could not start Stripe checkout.');res.json({url:checkout.url});
+}));
+app.get('/api/subscriptions',auth,wrap(async(req,res)=>{
+  const list=await Subscription.find({subscriber:req.uid}).populate('creator','name monthlyPriceCents').sort('-createdAt');
+  res.json(list.map(s=>({creatorId:s.creator.id,creator:s.creator.name,status:s.status,monthlyPriceCents:s.creator.monthlyPriceCents,currentPeriodEnd:s.currentPeriodEnd})));
+}));
+
 app.post('/api/videos',auth,upload.single('video'),wrap(async(req,res)=>{
   if(!req.file)throw new Error('No video file');
-  const v=await Video.create({owner:req.uid,title:req.body.title||'Untitled',description:req.body.description});
+  if(req.body.isPremium==='true'&&!(await User.findById(req.uid)).monthlyPriceCents){fs.unlink(req.file.path,()=>{});throw new Error('Set a creator subscription price above $0.00 before uploading premium videos.');}
+  const v=await Video.create({owner:req.uid,title:req.body.title||'Untitled',description:req.body.description,isPremium:req.body.isPremium==='true'});
   enqueue({id:v.id,file:req.file.path});res.json({id:v.id});}));
 app.get('/api/videos',wrap(async(req,res)=>{
   const q=req.query.mine?{owner:optUid(req)}:{status:'ready'};
-  const vs=await Video.find(q).sort('-publishedAt').limit(50).populate('owner','name');res.json(vs.map(v=>dto(v)))}));
-app.get('/api/videos/:id',wrap(async(req,res)=>{const v=await Video.findById(req.params.id).populate('owner','name');res.json(dto(v,optUid(req)))}));
+  const vs=await Video.find(q).sort('-publishedAt').limit(50).populate('owner','name monthlyPriceCents');res.json(await Promise.all(vs.map(v=>dto(v,optUid(req)))))}));
+app.get('/api/videos/:id',wrap(async(req,res)=>{const v=await Video.findById(req.params.id).populate('owner','name monthlyPriceCents');if(!v)return res.sendStatus(404);res.json(await dto(v,optUid(req)))}));
 app.get('/api/videos/:id/status',wrap(async(req,res)=>{const v=await Video.findById(req.params.id);res.json({status:v.status,progress:v.progress})}));
 
 const seen=new Set(); // naive view dedupe: one view per IP+video per 30 min

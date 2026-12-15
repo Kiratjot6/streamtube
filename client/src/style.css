@@ -147,4 +147,17 @@ body {
 .upload-button .ui-icon { color:var(--accent); }
 .auth-mark svg { width:22px; height:22px; }
 .upload-icon .ui-icon { color:var(--accent); }
+.premium-badge { left:9px; right:auto; background:var(--accent); color:#282d31; letter-spacing:.08em; }
+.premium-gate { min-height:390px; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:28px; text-align:center; border:1px solid #51482b; border-radius:14px; background:radial-gradient(ellipse at 50% 10%,#ffc93c20,transparent 52%),#171a1e; }
+.premium-crown { color:var(--accent); font-size:30px; }
+.premium-gate h2 { margin:12px 0 7px; font-size:25px; }
+.premium-gate p { max-width:440px; color:#c1c6ca; font-size:14px; line-height:1.6; }
+.premium-gate .primary-button { margin-top:8px; }
+.premium-toggle { display:flex; align-items:center; gap:9px; color:#e2e4e5; font-size:13px; }
+.premium-toggle input { width:17px; height:17px; accent-color:var(--accent); }
+.membership-list { display:grid; gap:12px; max-width:700px; }
+.membership-card { display:flex; align-items:center; gap:13px; padding:17px; border:1px solid #343a40; border-radius:12px; background:#171a1e; }
+.membership-card strong { font-size:14px; }
+.membership-card p { margin:5px 0 0; color:#aeb4b9; font-size:12px; }
+.billing-notice { max-width:900px; margin:0 auto 16px; padding:12px 15px; border:1px solid #665524; border-radius:9px; background:#2c2719; color:#ffe29a; font-size:13px; }
 

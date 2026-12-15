@@ -7,3 +7,21 @@ Terminal 2: cd client && npm i && npm run dev   (open http://localhost:5173)
 Optional server/.env: MONGO_URI=... JWT_SECRET=...
 Flow: Register -> Upload -> watch status go processing -> ready -> play, like, comment, watch later.
 Next evaluations: S3 presigned multipart upload, BullMQ+Redis queue, CloudFront, batched view counts.
+
+## Premium videos and Stripe test checkout
+
+Set your Stripe **test mode** keys in `server/.env` before starting the API:
+
+```env
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+CLIENT_URL=http://localhost:5173
+```
+
+Use Stripe CLI to forward test webhooks to the local server:
+
+```sh
+stripe listen --forward-to localhost:5000/api/stripe/webhook
+```
+
+Copy the `whsec_...` value printed by Stripe CLI into `STRIPE_WEBHOOK_SECRET`, then restart the API. In the upload form, set a monthly creator price in USD and choose whether the video is premium. A viewer signs in and subscribes from a premium video page; successful test checkout activates access through Stripe webhooks. Test cards and payment details are provided in Stripe's test mode documentation. Never use live keys for local test purchases.
