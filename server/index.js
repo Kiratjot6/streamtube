@@ -308,9 +308,34 @@ app.post('/api/videos/:id/like',auth,wrap(async(req,res)=>{const v=await Video.f
   const has=v.likes.some(l=>String(l)===req.uid);
   await Video.updateOne({_id:v.id},has?{$pull:{likes:req.uid}}:{$addToSet:{likes:req.uid}});
   res.json({liked:!has,likeCount:v.likes.length+(has?-1:1)})}));
-app.get('/api/videos/:id/comments',wrap(async(req,res)=>res.json(await Comment.find({videoId:req.params.id}).sort('-createdAt').populate('user','name'))));
+const commentDto=(comment,uid)=>{const item=comment.toObject();return {...item,liked:!!uid&&comment.likes.some(id=>String(id)===String(uid)),likeCount:comment.likes.length,isOwner:!!uid&&String(comment.user?._id||comment.user)===String(uid)};};
+app.get('/api/videos/:id/comments',wrap(async(req,res)=>{
+  const comments=await Comment.find({videoId:req.params.id}).sort('createdAt').populate('user','name');
+  res.json(comments.map(comment=>commentDto(comment,optUid(req))));
+}));
 app.post('/api/videos/:id/comments',auth,wrap(async(req,res)=>{
-  const c=await Comment.create({videoId:req.params.id,user:req.uid,body:req.body.body});res.json(await c.populate('user','name'))}));
+  const body=String(req.body.body||'').trim();
+  if(!body)throw new Error('Comment cannot be empty.');
+  const parentComment=req.body.parentCommentId||null;
+  if(parentComment){const parent=await Comment.findOne({_id:parentComment,videoId:req.params.id,parentComment:null});if(!parent)return res.status(400).json({error:'Replies must belong to a top-level comment.'});}
+  const c=await Comment.create({videoId:req.params.id,user:req.uid,body,parentComment});await c.populate('user','name');res.json(commentDto(c,req.uid))}));
+app.post('/api/comments/:id/like',auth,wrap(async(req,res)=>{
+  const comment=await Comment.findById(req.params.id);if(!comment)return res.status(404).json({error:'Comment not found.'});
+  const liked=comment.likes.some(id=>String(id)===String(req.uid));
+  await Comment.updateOne({_id:comment.id},liked?{$pull:{likes:req.uid}}:{$addToSet:{likes:req.uid}});
+  res.json({liked:!liked,likeCount:comment.likes.length+(liked?-1:1)});
+}));
+app.patch('/api/comments/:id',auth,wrap(async(req,res)=>{
+  const comment=await Comment.findById(req.params.id);if(!comment)return res.status(404).json({error:'Comment not found.'});
+  if(String(comment.user)!==String(req.uid))return res.status(403).json({error:'You can only edit your own comments.'});
+  const body=String(req.body.body||'').trim();if(!body)throw new Error('Comment cannot be empty.');
+  comment.body=body;await comment.save();await comment.populate('user','name');res.json(commentDto(comment,req.uid));
+}));
+app.delete('/api/comments/:id',auth,wrap(async(req,res)=>{
+  const comment=await Comment.findById(req.params.id);if(!comment)return res.status(404).json({error:'Comment not found.'});
+  if(String(comment.user)!==String(req.uid))return res.status(403).json({error:'You can only delete your own comments.'});
+  await Comment.deleteMany({$or:[{_id:comment.id},{parentComment:comment.id}]});res.json({deleted:true});
+}));
 
 app.get('/api/watchlater',auth,wrap(async(req,res)=>{const u=await User.findById(req.uid).populate({path:'watchLater',populate:{path:'owner',select:'name'}});res.json(u.watchLater.map(v=>dto(v)))}));
 app.get('/api/watchlater/ids',auth,wrap(async(req,res)=>res.json((await User.findById(req.uid)).watchLater)));
