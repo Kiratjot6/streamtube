@@ -7,6 +7,7 @@ Terminal 2: cd client && npm i && npm run dev   (open http://localhost:5173)
 Optional server/.env: MONGO_URI=... JWT_SECRET=...
 Flow: Register -> Upload -> watch status go processing -> ready -> play, like, comment, watch later.
 Signed-in viewers can resume videos, view watch history, continue playback from Home, and create playlists. Upload an optional WebVTT (.vtt) file with a video to provide captions. The player also supports playback speed and automatically starts the next available video. Comments support replies, likes, and author-only editing/deletion.
+After signing in, users can update their display name, bio, and profile image from the Profile page. Email is read-only until verification is configured.
 Next evaluations: S3 presigned multipart upload, BullMQ+Redis queue, CloudFront, batched view counts.
 
 ## Premium videos and Stripe test checkout
